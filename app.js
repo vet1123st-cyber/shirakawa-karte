@@ -12,6 +12,83 @@
 //
 // 画面に出す数字は、必ず「どこから来たか」を下に小さく書く（設計書v1「数字の出どころが分かること」）。
 
+// ------------------------------------------------------------ 日本語を文節で折り返す（2026-12-06 本人「iPhone で文の途中で改行される」）
+// 「作|った」「分|娩」のように言葉の途中で行が変わらないよう、画面に出た日本語の文を Intl.Segmenter で単語に切り、
+// 文節（漢字・カタカナ・英数字の言葉＋うしろのひらがな）の境目にだけ <wbr> を入れる。CSS（html.jpwrap）は word-break: keep-all。
+// 文字そのもの（textContent）は変えない。Segmenter の無い古い端末では何もしない（今までどおりの折り返し）。
+(function () {
+  'use strict';
+  if (!window.Intl || !Intl.Segmenter || !window.MutationObserver || !window.WeakSet) return;
+  var seg;
+  try { seg = new Intl.Segmenter('ja', { granularity: 'word' }); } catch (e) { return; }
+  var CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]/;
+  var HIRA = /^[\u3041-\u309f\u30fc\u301c]+$/;                      // ひらがなだけ＝前につなぐ（助詞・送りがな）
+  var CLOSE = /^[、。，．・：；！？」』）】〕〉》ー々〜…%％,.:;!?)\]}／\/]/;   // 行の頭に来ないもの
+  var OPEN = /[「『（【〔〈《(\[{／\/]$/;                              // 行の終わりに来ないもの
+  var UNIT = /^(頭|日|回|件|歳|産|分|秒|時|週|か月|ヶ月|ヵ月|月|年|kg|g|L|ml|℃|円|本|個|人|台|行|点|倍|cm|mm|号|番|位|割)/;
+  var SP = /\s/;
+  var done = new WeakSet();
+  var SKIP = 'script,style,textarea,pre,code,svg,[data-nowrap],[contenteditable]';
+
+  function breaks(t) {
+    var out = [], prev = '';
+    var it = seg.segment(t)[Symbol.iterator](), r;
+    while (!(r = it.next()).done) {
+      var s = r.value.segment, i = r.value.index;
+      if (i > 0) {
+        var a = t.charAt(i - 1), b = s.charAt(0);
+        var ok = !SP.test(a) && !SP.test(b)
+          && (CJK.test(a) || CJK.test(b))
+          && !HIRA.test(s)
+          && !CLOSE.test(s)
+          && !OPEN.test(a)
+          && !(/[0-9０-９.]$/.test(prev) && UNIT.test(s));
+        if (ok) out.push(i);
+      }
+      prev = s;
+    }
+    return out;
+  }
+
+  function fix(node) {
+    if (done.has(node)) return;
+    var t = node.nodeValue;
+    if (!t || t.length < 4 || !CJK.test(t)) return;
+    var p = node.parentNode;
+    if (!p || p.nodeType !== 1 || p.closest(SKIP)) return;
+    var at = breaks(t);
+    if (!at.length) { done.add(node); return; }
+    var frag = document.createDocumentFragment(), from = 0;
+    at.concat([t.length]).forEach(function (i) {
+      var tn = document.createTextNode(t.slice(from, i));
+      done.add(tn);
+      frag.appendChild(tn);
+      if (i < t.length) frag.appendChild(document.createElement('wbr'));
+      from = i;
+    });
+    p.replaceChild(frag, node);
+  }
+
+  function walk(root) {
+    if (root.nodeType === 3) { fix(root); return; }
+    if (root.nodeType !== 1 || root.closest(SKIP)) return;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), list = [], n;
+    while ((n = w.nextNode())) list.push(n);
+    list.forEach(fix);
+  }
+
+  document.documentElement.classList.add('jpwrap');
+  var mo = new MutationObserver(function (recs) {
+    recs.forEach(function (rc) {
+      if (rc.type === 'characterData') { done.delete(rc.target); fix(rc.target); return; }
+      for (var i = 0; i < rc.addedNodes.length; i++) walk(rc.addedNodes[i]);
+    });
+  });
+  function start() { walk(document.body); mo.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  window.JPWrap = { breaks: breaks };
+})();
+
 (function () {
   'use strict';
 

@@ -594,3 +594,8 @@ main:has(.rokbar) { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
 .rfin { background: var(--ok-bg); }
 .rfin .btnlink { display: block; text-align: center; margin-top: 10px; padding: 14px; border-radius: 12px; background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 700; }
 .rpast summary { font-weight: 700; }
+
+/* 日本語を文節で折り返す（2026-12-06。app.js の先頭が <wbr> を入れたときだけ効く＝html.jpwrap）。
+   keep-all は文節の境目（<wbr>・空白・句読点）でだけ行を変える。収まらない長い言葉は break-word で折る */
+html.jpwrap body { word-break: keep-all; overflow-wrap: break-word; line-break: strict; }
+html.jpwrap input, html.jpwrap textarea, html.jpwrap select, html.jpwrap .steph { word-break: normal; }  /* .steph＝餌の段の入力（320px で 1px はみ出したため） */

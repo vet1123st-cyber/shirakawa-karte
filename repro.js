@@ -14,6 +14,9 @@
   'use strict';
 
   var F = null;                       // app.js の道具（show で受け取る）
+  // 白川の牧場の番号（TAF の生産者コード）。佐藤さんのアカウントは藤本・佐藤の牧場（繁殖フィールド）にも入るので、
+  // 送り先と読む入力をここで白川に固定する（2026-12-05。前は「入っている牧場の1つめ」だった）
+  var HOME_FARM = '00040039';
   var STORE = 'farm.inputs.v1';       // まだ送れていない／送った入力の控え
 
   // ---------- 入れるもの（検診アプリと同じ。項目の名前は farm.db の repro_exam の列と同じ） ----------
@@ -246,7 +249,8 @@
       throw e;
     }).then(function (r) {
       var v = Array.isArray(r) ? r[0] : r;
-      S.farm = (v && typeof v === 'object') ? (v.my_feed_farms || v.my_farms || Object.keys(v).map(function (k) { return v[k]; })[0]) : v;
+      var ids = (Array.isArray(r) ? r : [r]).map(function (x) { return (x && typeof x === 'object') ? (x.my_feed_farms || x.my_farms || Object.keys(x).map(function (k) { return x[k]; })[0]) : x; });
+      S.farm = ids.indexOf(HOME_FARM) >= 0 ? HOME_FARM : ((v && typeof v === 'object') ? (v.my_feed_farms || v.my_farms || Object.keys(v).map(function (k) { return v[k]; })[0]) : v);
       if (!S.farm) throw new Error('牧場に入っていません');
       return S.farm;
     });
@@ -316,7 +320,7 @@
   }
   // 箱の入力（直近30日）。30日より前の日を見るときは ensureDate がその日だけ読み足す（S.old）
   function fetchInputs() {
-    return F.get('input_repro?select=*&date=gte.' + S.since + '&order=updated_at.asc').then(function (r) {
+    return F.get('input_repro?select=*&farm_id=eq.' + HOME_FARM + '&date=gte.' + S.since + '&order=updated_at.asc').then(function (r) {
       r = r || [];
       var ids = {};
       r.forEach(function (x) { ids[x.id] = 1; });
@@ -327,7 +331,7 @@
   }
   function ensureDate(date) {
     if (!date || date >= S.since || S.oldDates[date]) return Promise.resolve();
-    return F.get('input_repro?select=*&date=eq.' + date + '&order=updated_at.asc').then(function (r) {
+    return F.get('input_repro?select=*&farm_id=eq.' + HOME_FARM + '&date=eq.' + date + '&order=updated_at.asc').then(function (r) {
       S.oldDates[date] = 1;
       (r || []).forEach(function (x) { S.old[x.id] = x; });
       var ids = {};
@@ -836,7 +840,7 @@
     var html = head('list') + datePicker() +
       // 4桁で探す（2026-11-14 本人）。リストの牛もリストに無い牛も、ここから開ける
       '<div class="rsearch"><div class="rway"><b>1頭ずつ入力</b> <span class="small muted">4桁 か a番号で探して、結果を入れる</span></div>' +
-      '<div class="aq">' + aKey('rq') + '<input id="rq" type="search" inputmode="numeric" pattern="[0-9]*" placeholder="4桁 か a番号（ネック）" autocomplete="off" aria-label="4桁かネックの番号で探す"></div>' +
+      '<div class="aq">' + aKey('rq') + '<input id="rq" type="search" inputmode="numeric" pattern="[0-9]*" placeholder="4桁 か a番号" autocomplete="off" aria-label="4桁かネックの番号で探す"></div>' +
       '<ul class="hits" id="rhits"></ul></div>';
     if (workDate() !== localDate()) {
       html += '<div class="rnote warn">' + F.esc(F.day(workDate())) + ' のリストを見ています（入れると、この日の記録になります）。' +

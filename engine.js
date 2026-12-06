@@ -176,7 +176,7 @@
     var sum = 0, w = 0;
     Object.keys(by).forEach(function (k) {
       var sire = D.sireByKey[k];
-      if (!sire || !sire.t[traitKey] || sire.t[traitKey].s !== 'PDF') return;
+      if (!sire || !sire.t[traitKey] || (sire.t[traitKey].s !== 'PDF' && sire.t[traitKey].s !== 'STgenetics')) return;
       var s = stats(by[k]);
       if (s.n < 2) return;
       sum += (2 * s.mean - sire.t[traitKey].v) * s.n;

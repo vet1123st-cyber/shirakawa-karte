@@ -514,8 +514,8 @@ main:has(.rokbar) { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
 .repro-page details > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 /* 一覧の見出し（1行） */
 .rlisthead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin: 4px 0 0; }
-.rlisthead .rbtns { display: flex; gap: 6px; }
-.rlisthead .chipbtn { padding: 8px 12px; }
+.rlisthead .rbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.rlisthead .chipbtn { padding: 8px 12px; white-space: nowrap; }  /* ボタンの字を途中で折らない（2026-12-06） */
 .rflash { margin: 4px 0 0; }
 .hits a.part { border-color: var(--warn); }
 .rdone { margin-top: 12px; }
@@ -599,3 +599,5 @@ main:has(.rokbar) { padding-bottom: calc(160px + env(safe-area-inset-bottom)); }
    keep-all は文節の境目（<wbr>・空白・句読点）でだけ行を変える。収まらない長い言葉は break-word で折る */
 html.jpwrap body { word-break: keep-all; overflow-wrap: break-word; line-break: strict; }
 html.jpwrap input, html.jpwrap textarea, html.jpwrap select, html.jpwrap .steph { word-break: normal; }  /* .steph＝餌の段の入力（320px で 1px はみ出したため） */
+.rlisthead .rdel { flex-basis: 100%; text-align: right; margin-top: -4px; }  /* 検診リストの「このリストを削除」（2026-12-06） */
+.rlisthead .rdel .link { min-height: 36px; }

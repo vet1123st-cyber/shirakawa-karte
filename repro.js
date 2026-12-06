@@ -407,6 +407,38 @@
     clearTimeout(timer);
     send();
   }
+  // リストを削除（2026-12-06 本人「繁殖リストを削除、のボタンが欲しい」）。
+  // その日（入力の日）の「リスト」の行を全部（確定・直し・前の確定も）取り消しにする → その日は「リストを作る」だけのまっさらに戻る。
+  // 入れた検診・妊鑑の結果と繁殖除外は消さない。箱には「取り消し」として残る（消さない）。ほかの人の確定は管理者だけ
+  function deleteList() {
+    var d = workDate(), me = F.me(), s = store(), seen = {}, rows = [];
+    Object.keys(s).map(function (k) { return s[k]; }).concat(S.server).forEach(function (r) {
+      if (seen[r.id] || r.kind !== 'リスト' || r.date !== d) return;
+      seen[r.id] = 1;
+      if (!r.deleted) rows.push(r);
+    });
+    if (!rows.length) return false;
+    var foreign = rows.filter(function (r) { return r.entered_name && r.entered_name !== me && !s[r.id]; });
+    if (foreign.length && !isOwner()) {
+      alert('このリストは ' + nameOf(foreign[0].entered_name) + ' さんが確定しました。削除できるのは、確定した本人と管理者です。');
+      return false;
+    }
+    var n = listNow().filter(function (c) { return !c.removed; }).length;
+    if (!confirm(F.md(d) + ' の検診リスト（' + n + ' 頭）を削除しますか？\n入れた検診・妊鑑の結果は消えません。\n削除したら「リストを作る」から作り直せます。')) return false;
+    rows.forEach(function (x) {
+      var r = s[x.id] || { id: x.id, cow_id: x.cow_id, date: x.date, kind: x.kind, data: JSON.parse(JSON.stringify(x.data || {})) };
+      if (!s[x.id] && x.entered_name && x.entered_name !== me) r.by = x.entered_name;
+      r.deleted = true;
+      keep(r);
+      s = store();
+    });
+    S.server.forEach(function (x) { if (seen[x.id] && x.kind === 'リスト' && x.date === d) x.deleted = true; });
+    S.pick = false; S.edit = false;
+    settle();
+    clearTimeout(timer);
+    send();
+    return true;
+  }
   function fixNow() {
     var rows = listNow().sort(function (a, b) { return a.pos - b.pos; });
     if (!rows.length) return;
@@ -871,7 +903,8 @@
                : F.md(S.listDate) + ' の案・' + n + ' 頭') + '</span></div>' +
         '<div class="rbtns"><button type="button" class="chipbtn' + (S.edit ? ' on' : '') + '" data-edit="1">' + (S.edit ? '✓ 直し終わり' : '✎ 直す') + '</button>' +
         '<a class="chipbtn" href="#/repro/report">📄 一覧とレポート</a>' +
-        '<button type="button" class="chipbtn" data-pickstart="1">リストを作り直す</button></div></div>';
+        '<button type="button" class="chipbtn" data-pickstart="1">リストを作り直す</button></div>' +
+        '<div class="rdel"><button type="button" class="link danger" data-dellist="1">🗑 このリストを削除</button></div></div>';
       // 確定の帯。まだなら大きなボタン、確定したあとに PC の新しい案があれば入れ替えを選べる
       if (!S.fix) {
         html += '<div class="rnote warn"><b>まだ確定していません。</b>足す・外す・並べ替えをしてから確定すると、PC がリストを作り直しても、このリストは変わりません。' +
@@ -988,6 +1021,7 @@
         ensureDate(workDate()).then(function () { renderList(); window.scrollTo(0, 0); });
         return;
       }
+      if (b.hasAttribute('data-dellist')) { if (deleteList()) { renderList(); window.scrollTo(0, 0); } return; }
       if (b.hasAttribute('data-pickstart')) { startPick(); renderList(); window.scrollTo(0, 0); return; }
       if (b.hasAttribute('data-pickcancel')) { S.pick = false; return renderList(); }
       if (b.hasAttribute('data-pickall')) { var all1 = b.getAttribute('data-pickall') === '1'; candidates().forEach(function (c) { S.sel[c.cow_id] = all1; }); return renderList(); }

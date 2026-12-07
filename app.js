@@ -269,7 +269,7 @@
 
   // ロボットの日ごとの折れ線（2026-12-07 本人「基準線等がなく見づらい」）。
   // 横軸は日付どおり（抜けた日は間があく）・縦軸はキリの良い目もりと横線・月のはじめに縦線と「12月」。
-  // 細い線＝毎日の値、太い線＝直近7記録の平均。ref があれば赤の点線（反芻 400分＝ロボットの点検で「短い」とする線）。
+  // 細い線＝毎日の値、太い線＝直近7記録の平均。o.lines＝基準線、o.bands＝薄い帯、o.incl＝縦軸に必ず入れる値。
   // 最後の日に点と値。日ごとの見えない帯を押すと、その日の値と7記録の平均
   function robotChart(robot, key, o) {
     var pts = robot.filter(function (r) { return r[key] != null && r[key] !== ''; }).map(function (r) { return { d: String(r.date).slice(0, 10), v: +r[key] }; });
@@ -281,7 +281,7 @@
     var day = function (d) { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5; };
     var d0 = day(o.from || pts[0].d), d1 = day(o.to || pts[pts.length - 1].d);   // 日乳量と反芻で横軸をそろえる
     var vals = pts.map(function (p) { return p.v; });
-    if (o.ref != null) vals.push(o.ref);
+    (o.incl || []).forEach(function (v) { vals.push(v); });   // 基準線が必ず見える範囲にする
     var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals), pad = (mx - mn) * 0.08 || 1;
     var sc = window.FarmTrend.nice(Math.max(0, mn - pad), mx + pad, 4);
     var W = 320, H = 150, L = 34, R = 30, T = 8, B = 20;
@@ -299,10 +299,18 @@
         '<text x="' + x + '" y="' + (H - 6) + '" text-anchor="middle">' + (m.getUTCMonth() + 1) + '月</text>';
       m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1));
     }
-    if (o.ref != null) {
-      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(o.ref).toFixed(1) + '" y2="' + Y(o.ref).toFixed(1) + '" class="ref"/>' +
-        '<text x="' + (W - R) + '" y="' + (Y(o.ref) + 11).toFixed(1) + '" text-anchor="end" class="cap">' + esc(o.refLabel || String(o.ref)) + '</text>';
-    }
+    // 帯（lo〜hi を薄く塗る。lo が無ければ下の端から）と基準線（線の上、左はしに小さく名前）
+    var clampY = function (v) { return Math.max(T, Math.min(H - B, Y(v))); };
+    var bands = (o.bands || []).map(function (b) {
+      var y1 = clampY(b.hi), y2 = clampY(b.lo == null ? sc.lo : b.lo);
+      return y2 > y1 ? '<rect x="' + L + '" y="' + y1.toFixed(1) + '" width="' + (W - L - R) + '" height="' + (y2 - y1).toFixed(1) + '" class="' + b.cls + '"/>' : '';
+    }).join('');
+    g = bands + g;
+    (o.lines || []).forEach(function (r) {
+      if (r.v < sc.lo || r.v > sc.hi) return;
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(r.v).toFixed(1) + '" y2="' + Y(r.v).toFixed(1) + '" class="' + r.cls + '"/>' +
+        '<text x="' + (L + 3) + '" y="' + (Y(r.v) - 3).toFixed(1) + '" class="lbl ' + r.cls + '">' + esc(r.label) + '</text>';
+    });
     var path = function (k) {
       var s = '', prev = null;
       pts.forEach(function (p) {
@@ -324,7 +332,7 @@
     });
     return '<div class="small muted" style="margin-top:8px">' + esc(o.name) + '（' + esc(o.unit) + '・' + md(o.from || pts[0].d) + '〜' + md(o.to || last.d) + '）</div>' +
       '<div class="legend"><span><i style="background:' + o.color + ';opacity:.45"></i>毎日</span><span><i style="background:' + o.color + '"></i>直近7記録の平均</span>' +
-      (o.ref != null ? '<span><i style="background:var(--warn)"></i>' + esc(o.refLabel) + '</span>' : '') + '</div>' +
+      (o.legend || []).map(function (x) { return '<span><i style="background:' + x.color + (x.op ? ';opacity:' + x.op : '') + '"></i>' + esc(x.label) + '</span>'; }).join('') + '</div>' +
       '<svg class="herd robot" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.name) + 'の移り変わり">' + g + '</svg>';
   }
 
@@ -603,6 +611,23 @@
     return out;
   }
 
+  // 反芻の目安（2026-12-07 本人「500は最低値。540くらいまでの数値がほしい。490切るとまずい」）
+  var RUM = { goal: 540, min: 500, bad: 490 };
+  function rumZone(v) {
+    if (v == null || isNaN(v)) return null;
+    v = Math.round(v);   // 画面に出す数字と「あと何分」をそろえる
+    return v < RUM.bad ? { cls: 'zr-bad', t: RUM.bad + '分未満・まずい' } :
+      v < RUM.min ? { cls: 'zr-low', t: '最低の' + RUM.min + '分を下回る' } :
+      v < RUM.goal ? { cls: 'zr-mid', t: '目標' + RUM.goal + '分まで あと' + Math.ceil(RUM.goal - v) + '分' } :
+      { cls: 'zr-ok', t: '目標' + RUM.goal + '分以上' };
+  }
+  // 反芻の数字：7記録の平均で色を付ける（1日の上下で色が変わりすぎないように）
+  function rumStat(v, a7) {
+    var z = rumZone(a7 != null ? a7 : v);
+    return '<div class="stat' + (z ? ' ' + z.cls : '') + '"><div class="label">反芻</div><div class="val">' + esc(n(v)) + '</div>' +
+      '<div class="sub">' + esc('分・直近7記録 ' + n(a7) + '分') + (z ? '<br><b>' + esc(z.t) + '</b>' : '') + '</div></div>';
+  }
+
   function robotBox(robot, raw) {
     if (!robot.length) return box('ロボット（日乳量・反芻）', failed(raw) || none('レリーの記録がありません（搾乳していない牛か、9/15より前のことです）。'));
     var last = robot[robot.length - 1];
@@ -616,10 +641,14 @@
       '<div class="stats">' +
       stat('日乳量', n(last.milk_kg, 1), 'kg・' + md(last.date)) +
       stat('直近7記録の平均', n(m7, 1), diff == null ? 'kg' : 'kg（前の7記録より ' + (diff >= 0 ? '+' : '') + n(diff, 1) + '）') +
-      stat('反芻', n(last.rumination_min), '分・直近7記録 ' + n(avg(w7.map(function (r) { return r.rumination_min; }))) + '分') +
+      rumStat(last.rumination_min, avg(w7.map(function (r) { return r.rumination_min; }))) +
       '</div>' +
       (robotChart(robot, 'milk_kg', { from: String(robot[0].date).slice(0, 10), to: String(last.date).slice(0, 10), name: '日乳量', unit: 'kg', dg: 1, color: 'var(--spark)' }) || spark(milk, 'var(--spark)')) +
-      (robotChart(robot, 'rumination_min', { from: String(robot[0].date).slice(0, 10), to: String(last.date).slice(0, 10), name: '反芻', unit: '分', dg: 0, color: 'var(--spark2)', ref: 400, refLabel: '400分（反芻が短い）' }) || spark(rum, 'var(--spark2)')) +
+      (robotChart(robot, 'rumination_min', { from: String(robot[0].date).slice(0, 10), to: String(last.date).slice(0, 10), name: '反芻', unit: '分', dg: 0, color: 'var(--spark2)',
+        incl: [RUM.bad - 10, RUM.goal + 10],
+        bands: [{ hi: RUM.bad, cls: 'zbad' }],
+        lines: [{ v: RUM.goal, cls: 'rgoal', label: RUM.goal + ' 目標' }, { v: RUM.min, cls: 'rmin', label: RUM.min + ' 最低' }],
+        legend: [{ color: 'var(--accent)', label: RUM.goal + '分 目標' }, { color: 'var(--red)', label: RUM.min + '分 最低' }, { color: 'var(--red)', op: '.25', label: RUM.bad + '分未満 まずい' }] }) || spark(rum, 'var(--spark2)')) +
       '<dl class="kv" style="margin-top:6px">' +
       '<dt>搾乳回数</dt><dd>' + n(last.milkings_recent, 1) + ' 回/日</dd>' +
       (last.weight_kg != null ? '<dt>体重（ロボット）</dt><dd>' + n(last.weight_kg) + ' kg</dd>' : '') +

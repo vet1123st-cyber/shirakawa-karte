@@ -604,3 +604,13 @@ html.jpwrap input, html.jpwrap textarea, html.jpwrap select, html.jpwrap .steph 
 
 /* ロボットの日乳量・反芻の折れ線（2026-12-07）: 最後の日の値 */
 .herd text.val { font-size: 11px; font-weight: 600; fill: var(--ink, currentColor); }
+/* 反芻の目安 540目標・500最低・490未満まずい（2026-12-07） */
+.herd line.rgoal { stroke: var(--accent); stroke-width: 1.4; }
+.herd line.rmin { stroke: var(--red); stroke-width: 1.2; stroke-dasharray: 5 3; }
+.herd .zbad { fill: var(--red); fill-opacity: .12; }
+.herd text.lbl { font-size: 9.5px; font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
+.herd text.lbl.rgoal { fill: var(--accent); }
+.herd text.lbl.rmin { fill: var(--red); }
+.stat.zr-bad .val, .stat.zr-bad b { color: var(--red); }
+.stat.zr-low .val, .stat.zr-low b { color: var(--orange); }
+.stat.zr-ok b { color: var(--accent); }

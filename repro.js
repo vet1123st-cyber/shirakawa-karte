@@ -1574,21 +1574,43 @@
   }
 
   // 前回までの所見（PC が取り込んだ v_repro_exam。きのうまでの分）と発情・処置
+  // 2026-12-07 本人「1698 の今日の結果は反映されないの？」: PC の取り込み（毎朝）の前の入力（箱の input_repro と、このスマホの送る前の控え）も、
+  // 取り込み済みの所見と同じ日が無ければ「PC 取込前」の印つきで並べる。取り込まれたら v_repro_exam のほうだけになる
+  var EXAM_KINDS = ['繁殖検診', '妊娠鑑定'];
   function prevExams() {
-    F.get('v_repro_exam?select=date,preg_check,ov_left,cl_left,fol_left,ov_right,cl_right,fol_right,uterus,treatment,plan,plan_days,vet&cow_id=eq.' +
-      S.open + '&order=date.desc&limit=12').then(function (r) {
+    var cow = S.open;
+    var q1 = F.get('v_repro_exam?select=date,preg_check,ov_left,cl_left,fol_left,ov_right,cl_right,fol_right,uterus,treatment,plan,plan_days,vet&cow_id=eq.' +
+      cow + '&order=date.desc&limit=12');
+    var q2 = F.get('input_repro?select=id,date,kind,data,entered_name,deleted&farm_id=eq.' + HOME_FARM + '&cow_id=eq.' + cow +
+      '&kind=in.(' + EXAM_KINDS.map(encodeURIComponent).join(',') + ')&deleted=eq.false&order=date.desc&limit=12').catch(function () { return []; });
+    Promise.all([q1, q2]).then(function (res) {
+      if (S.open !== cow) return;
+      var r = res[0] || [], done = {}, seen = {}, extra = [];
+      r.forEach(function (x) { done[x.date] = 1; });
+      var s = store();
+      var mine = Object.keys(s).map(function (k) { return s[k]; }).filter(function (x) { return x.cow_id === cow && EXAM_KINDS.indexOf(x.kind) >= 0; });
+      mine.concat(res[1] || []).forEach(function (x) {
+        if (seen[x.id]) return;
+        seen[x.id] = 1;
+        if (x.deleted || done[x.date] || !x.data || summary(x.data) === '入力あり') return;
+        var y = JSON.parse(JSON.stringify(x.data));
+        y.date = x.date; y.vet = x.entered_name || (x.sent ? '' : F.me()); y.pending = true;
+        extra.push(y);
+      });
+      r = extra.concat(r).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
       var el = document.getElementById('rprev');
       if (!el || !r.length) return;
       var li = function (x) {
         if (typeof x.treatment === 'string' && x.treatment) x.treatment = x.treatment.split(',');
         // 診た人は、スマホから入れた分はメールアドレスなので @ より前だけ出す
         return '<li><span class="d">' + F.day(x.date) + '</span>　' + F.esc(summary(x)) +
-          (x.vet ? '<span class="small muted">（' + F.esc(String(x.vet).split('@')[0]) + '）</span>' : '') + '</li>';
+          (x.vet ? '<span class="small muted">（' + F.esc(String(x.vet).split('@')[0]) + '）</span>' : '') +
+          (x.pending ? ' <span class="small muted">・PC 取込前</span>' : '') + '</li>';
       };
       // 新しい3回を出し、その前は折りたたむ（2026-11-14 繁殖の履歴も見たい）
       el.innerHTML = F.box('検診の所見の履歴', '<ul class="list">' + r.slice(0, 3).map(li).join('') + '</ul>' +
         (r.length > 3 ? '<details class="rgone"><summary>その前（' + (r.length - 3) + ' 回）</summary><ul class="list">' + r.slice(3).map(li).join('') + '</ul></details>' : '') +
-        F.src('検診の所見（PC が毎朝取り込んだもの）'));
+        F.src('検診の所見（PC が毎朝取り込んだもの）' + (r.some(function (x) { return x.pending; }) ? '・「PC 取込前」は白川Farm の入力（あすの朝に取り込み）' : '')));
     }).catch(function () { /* 前回が読めなくても入力はできる */ });
   }
 

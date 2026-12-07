@@ -267,6 +267,67 @@
       '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
   }
 
+  // ロボットの日ごとの折れ線（2026-12-07 本人「基準線等がなく見づらい」）。
+  // 横軸は日付どおり（抜けた日は間があく）・縦軸はキリの良い目もりと横線・月のはじめに縦線と「12月」。
+  // 細い線＝毎日の値、太い線＝直近7記録の平均。ref があれば赤の点線（反芻 400分＝ロボットの点検で「短い」とする線）。
+  // 最後の日に点と値。日ごとの見えない帯を押すと、その日の値と7記録の平均
+  function robotChart(robot, key, o) {
+    var pts = robot.filter(function (r) { return r[key] != null && r[key] !== ''; }).map(function (r) { return { d: String(r.date).slice(0, 10), v: +r[key] }; });
+    if (pts.length < 2) return '';
+    pts.forEach(function (p, i) {
+      var w = pts.slice(Math.max(0, i - 6), i + 1);
+      p.a = w.reduce(function (s, q) { return s + q.v; }, 0) / w.length;
+    });
+    var day = function (d) { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5; };
+    var d0 = day(o.from || pts[0].d), d1 = day(o.to || pts[pts.length - 1].d);   // 日乳量と反芻で横軸をそろえる
+    var vals = pts.map(function (p) { return p.v; });
+    if (o.ref != null) vals.push(o.ref);
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals), pad = (mx - mn) * 0.08 || 1;
+    var sc = window.FarmTrend.nice(Math.max(0, mn - pad), mx + pad, 4);
+    var W = 320, H = 150, L = 34, R = 30, T = 8, B = 20;
+    var X = function (d) { return L + (day(d) - d0) / Math.max(1, d1 - d0) * (W - L - R); };
+    var Y = function (v) { return T + (1 - (v - sc.lo) / (sc.hi - sc.lo)) * (H - T - B); };
+    var g = sc.ticks.map(function (v) {
+      return '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '" class="grid"/>' +
+        '<text x="' + (L - 4) + '" y="' + (Y(v) + 3.5).toFixed(1) + '" text-anchor="end">' + v + '</text>';
+    }).join('');
+    // 月のはじめ
+    var first = new Date(d0 * 864e5), m = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1));
+    while (m.getTime() / 864e5 <= d1) {
+      var iso = m.toISOString().slice(0, 10), x = X(iso).toFixed(1);
+      g += '<line x1="' + x + '" x2="' + x + '" y1="' + T + '" y2="' + (H - B) + '" class="grid"/>' +
+        '<text x="' + x + '" y="' + (H - 6) + '" text-anchor="middle">' + (m.getUTCMonth() + 1) + '月</text>';
+      m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1));
+    }
+    if (o.ref != null) {
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(o.ref).toFixed(1) + '" y2="' + Y(o.ref).toFixed(1) + '" class="ref"/>' +
+        '<text x="' + (W - R) + '" y="' + (Y(o.ref) + 11).toFixed(1) + '" text-anchor="end" class="cap">' + esc(o.refLabel || String(o.ref)) + '</text>';
+    }
+    var path = function (k) {
+      var s = '', prev = null;
+      pts.forEach(function (p) {
+        var gap = prev && day(p.d) - day(prev.d) > 3;   // 4日以上あいたら線を切る
+        s += (!prev || gap ? 'M' : 'L') + X(p.d).toFixed(1) + ' ' + Y(p[k]).toFixed(1) + ' ';
+        prev = p;
+      });
+      return s;
+    };
+    g += '<path d="' + path('v') + '" fill="none" stroke="' + o.color + '" stroke-width="1" opacity=".45"/>';
+    g += '<path d="' + path('a') + '" fill="none" stroke="' + o.color + '" stroke-width="2.4"/>';
+    var last = pts[pts.length - 1];
+    g += '<circle cx="' + X(last.d).toFixed(1) + '" cy="' + Y(last.v).toFixed(1) + '" r="3.2" fill="' + o.color + '"/>' +
+      '<text x="' + (X(last.d) + 4).toFixed(1) + '" y="' + (Y(last.v) + 3.5).toFixed(1) + '" class="val">' + n(last.v, o.dg) + '</text>';
+    var stepW = (W - L - R) / Math.max(1, d1 - d0);
+    pts.forEach(function (p) {
+      g += '<rect x="' + (X(p.d) - stepW / 2).toFixed(1) + '" y="' + T + '" width="' + Math.max(stepW, 3).toFixed(1) + '" height="' + (H - T - B) +
+        '" fill="transparent" data-tip="' + esc(md(p.d) + '　' + o.name + ' ' + n(p.v, o.dg) + ' ' + o.unit + String.fromCharCode(10) + '直近7記録の平均 ' + n(p.a, o.dg) + ' ' + o.unit) + '"/>';
+    });
+    return '<div class="small muted" style="margin-top:8px">' + esc(o.name) + '（' + esc(o.unit) + '・' + md(o.from || pts[0].d) + '〜' + md(o.to || last.d) + '）</div>' +
+      '<div class="legend"><span><i style="background:' + o.color + ';opacity:.45"></i>毎日</span><span><i style="background:' + o.color + '"></i>直近7記録の平均</span>' +
+      (o.ref != null ? '<span><i style="background:var(--warn)"></i>' + esc(o.refLabel) + '</span>' : '') + '</div>' +
+      '<svg class="herd robot" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.name) + 'の移り変わり">' + g + '</svg>';
+  }
+
   // ------------------------------------------------------------ 画面: ログイン
   function showLogin(msg, isErr) {
     who.innerHTML = '';
@@ -557,8 +618,8 @@
       stat('直近7記録の平均', n(m7, 1), diff == null ? 'kg' : 'kg（前の7記録より ' + (diff >= 0 ? '+' : '') + n(diff, 1) + '）') +
       stat('反芻', n(last.rumination_min), '分・直近7記録 ' + n(avg(w7.map(function (r) { return r.rumination_min; }))) + '分') +
       '</div>' +
-      '<div class="small muted" style="margin-top:8px">日乳量（' + md(robot[0].date) + '〜' + md(last.date) + '）</div>' + spark(milk, 'var(--spark)') +
-      '<div class="small muted">反芻</div>' + spark(rum, 'var(--spark2)') +
+      (robotChart(robot, 'milk_kg', { from: String(robot[0].date).slice(0, 10), to: String(last.date).slice(0, 10), name: '日乳量', unit: 'kg', dg: 1, color: 'var(--spark)' }) || spark(milk, 'var(--spark)')) +
+      (robotChart(robot, 'rumination_min', { from: String(robot[0].date).slice(0, 10), to: String(last.date).slice(0, 10), name: '反芻', unit: '分', dg: 0, color: 'var(--spark2)', ref: 400, refLabel: '400分（反芻が短い）' }) || spark(rum, 'var(--spark2)')) +
       '<dl class="kv" style="margin-top:6px">' +
       '<dt>搾乳回数</dt><dd>' + n(last.milkings_recent, 1) + ' 回/日</dd>' +
       (last.weight_kg != null ? '<dt>体重（ロボット）</dt><dd>' + n(last.weight_kg) + ' kg</dd>' : '') +

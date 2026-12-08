@@ -430,6 +430,98 @@
       });
   }
 
+  // ------------------------------------------------------------ いまの状態（検索の候補と「いまの要点」で使う）
+  // 2026-12-08 本人「農家は番号検索・授精歴・ET予定・ゲノム値・LELYのロボット追いによく使う」。
+  // 牛ぜんぶの「いま」を1回で読む（台帳の最新・ロボットの直近12日・ゲノム3項目・授精履歴・予定・先生の妊鑑）。
+  // 10分は読み直さない。どれかが読めなくても、検索とカルテはそのまま使える（その項目が出ないだけ）
+  var NOW = null, nowAt = 0, nowP = null;
+  function isoAgo(d) { return new Date(Date.now() - d * 864e5).toISOString().slice(0, 10); }
+  function loadNow() {
+    if (NOW && Date.now() - nowAt < 600000) return Promise.resolve(NOW);
+    if (nowP) return nowP;
+    var enc = encodeURIComponent;
+    var q = {
+      ros: get('roster?select=snap_date&order=snap_date.desc&limit=1').then(function (r) {
+        return r.length ? getAll('roster?select=cow_id,snap_date,parity,last_calving,last_ai,ai_code,due_date,dry_due&snap_date=eq.' + r[0].snap_date) : [];
+      }),
+      rob: getAll('robot_milking?select=cow_id,date,lely_name,robot,group_no,dim,milk_kg,rumination_min&date=gte.' + isoAgo(12) + '&order=date.asc'),
+      gen: getAll('v_genome?select=cow_id,trait,value&trait=in.(' + ['TPI', 'NM$', '乳量'].map(enc).join(',') + ')'),
+      ai: getAll('farm_summary?select=key,note&section=eq.' + enc('授精履歴')),
+      plan: getAll('farm_summary?select=key,date,note&section=eq.' + enc('予定')),
+      ex: getAll('v_repro_exam?select=cow_id,date,preg_check&preg_check=in.(' + ['＋', '－'].map(enc).join(',') + ')&date=gte.' + isoAgo(330))
+    };
+    var keys = Object.keys(q);
+    nowP = Promise.all(keys.map(function (k) { return q[k].catch(function () { return null; }); })).then(function (res) {
+      var r = {}, m = {}, last = '';
+      keys.forEach(function (k, i) { r[k] = res[i]; });
+      var at = function (id) { return m[id] || (m[id] = {}); };
+      (r.ros || []).forEach(function (x) { at(x.cow_id).ros = x; });
+      var rb = {};
+      (r.rob || []).forEach(function (x) { (rb[x.cow_id] = rb[x.cow_id] || []).push(x); if (x.date > last) last = x.date; });
+      Object.keys(rb).forEach(function (id) {
+        var a = rb[id], l = a[a.length - 1];
+        if (days(l.date, last) > 2) return;           // 3日以上ロボットに来ていない牛（乾乳など）は出さない
+        at(id).rob = l;
+        at(id).rum7 = avg(a.slice(-7).map(function (x) { return x.rumination_min; }));
+      });
+      (r.gen || []).forEach(function (x) { var c = at(x.cow_id); (c.gen = c.gen || {})[x.trait] = x.value; });
+      var tp = Object.keys(m).filter(function (id) { return m[id].gen && m[id].gen.TPI != null && m[id].gen.TPI !== '' && byId[id] && byId[id].status === '在籍'; })
+        .sort(function (a, b) { return +m[b].gen.TPI - +m[a].gen.TPI; });
+      tp.forEach(function (id, i) { m[id].rank = i + 1; m[id].rankN = tp.length; });
+      (r.ai || []).forEach(function (x) { try { at(x.key).ai = JSON.parse(x.note || '{}').e || []; } catch (e) { /* 壊れた行は出さない */ } });
+      var today = isoAgo(0);
+      (r.plan || []).forEach(function (x) { if (x.date >= today) (at(x.key).plan = at(x.key).plan || []).push({ d: x.date, t: x.note }); });
+      (r.ex || []).forEach(function (x) { var c = at(x.cow_id); if (!c.ex || x.date > c.ex.date) c.ex = x; });
+      NOW = m; nowAt = Date.now(); nowP = null;
+      return m;
+    });
+    return nowP;
+  }
+
+  // 繁殖のいま（1行）。授精は TAF の繁殖＋TimeTree の授精メモ（PC の 授精履歴）と在籍牛一覧の最新授精、
+  // 妊娠は在籍牛一覧の分娩予定日（授精から90日を過ぎた牛だけ）と先生の妊鑑
+  function reproNow(s) {
+    s = s || {};
+    var ev = s.ai || [], ros = s.ros || {};
+    var cut = -1;
+    ev.forEach(function (x, i) { if (cut < 0 && x[1] === '分娩') cut = i; });
+    var calv = ros.last_calving || (cut >= 0 ? ev[cut][0] : null);
+    if (cut >= 0 && ev[cut][0] > (calv || '')) calv = ev[cut][0];
+    var ais = ev.filter(function (x) { return (x[1] === 'AI' || x[1] === 'ET') && (!calv || x[0] > calv); });
+    if (ros.last_ai && (!calv || ros.last_ai > calv) && (!ais.length || ros.last_ai > ais[0][0])) ais.unshift([ros.last_ai, 'AI', ros.ai_code || '', 'T']);
+    var lastAi = ais[0] || null;
+    var ex = s.ex && lastAi && s.ex.date > lastAi[0] ? s.ex : null;
+    var o = { ais: ais, calv: calv, cls: '', t: '' };
+    if (ros.due_date) { o.cls = 'n-ok'; o.t = '妊娠・分娩予定 ' + md(ros.due_date); }
+    else if (ex && ex.preg_check === '＋') { o.cls = 'n-ok'; o.t = '妊鑑＋（' + md(ex.date) + '）'; }
+    else if (lastAi) {
+      o.t = lastAi[1] + ' ' + ais.length + '回目 ' + md(lastAi[0]) + '（' + days(lastAi[0]) + '日）' + (ex ? '・妊鑑－' : '');
+      if (ex) o.cls = 'n-hi';
+    } else if (calv) {
+      var d = days(calv);
+      o.t = '未授精・分娩後' + d + '日';
+      if (d > 60) o.cls = 'n-or';                  // 未授精で60日を超えたらオレンジ（検診リストと同じ決まり）
+    }
+    return o;
+  }
+  function planNow(s) { return s && s.plan && s.plan.length ? s.plan[0] : null; }
+  function genNow(s) {
+    var g = s && s.gen;
+    if (!g || g.TPI == null || g.TPI === '') return '';
+    return 'TPI ' + n(g.TPI) + (s.rank ? '（' + s.rank + '/' + s.rankN + '位）' : '');
+  }
+
+  // 最近開いた牛（新しい12頭。ログアウトで消える）
+  function recent(id) {
+    var k = MEMO + 'recent';
+    try {
+      var a = JSON.parse(localStorage.getItem(k) || '[]');
+      if (id === undefined) return a;
+      a = [id].concat(a.filter(function (x) { return x !== id; })).slice(0, 12);
+      localStorage.setItem(k, JSON.stringify(a));
+    } catch (e) { return []; }
+  }
+
   function find(q) {
     // レリーの名前（a077）でも探せる。いま居る牛の中から
     var lq = (q || '').trim().toLowerCase();
@@ -456,12 +548,27 @@
 
   function hitRow(c) {
     var here = c.status === '在籍';
+    var s = here && NOW ? NOW[c.cow_id] : null;
     return '<li><a href="#/cow/' + c.cow_id + '"' + (here ? '' : ' class="gone"') + '>' +
       '<span class="no">' + no(c) + '</span><span>' +
       (here ? '' : '<span class="small">' + esc(id10(c.cow_id)) + (c.name ? '・' : '') + '</span>') +
       esc(c.name || '') + '<br><span class="small muted">' + day(c.birth_date) + '生・' +
       (here ? '在籍' : '居ない（' + (c.status_date ? day(c.status_date) + 'ごろまで' : '時期不明') + '）') +
-      '</span></span></a></li>';
+      '</span>' + (s ? hitNow(s) : '') + '</span></a></li>';
+  }
+  // 候補の行の「いま」（2026-12-08）。群・産次と分娩後日数／繁殖／予定／反芻（7記録の平均・色）／TPI と群の順位
+  function hitNow(s) {
+    var a = [], r = reproNow(s), p = planNow(s), ros = s.ros || {};
+    var parity = ros.parity != null && ros.parity !== '' ? ros.parity + '産' : '';
+    var dimTxt = s.rob && s.rob.dim != null && r.t.indexOf('分娩後') < 0 ? '・分娩後' + s.rob.dim + '日' : '';   // 「未授精・分娩後N日」と二重にしない
+    if (s.rob) a.push(esc('群' + (s.rob.group_no || '—') + (parity ? '・' + parity : '') + dimTxt));
+    else if (parity) a.push(esc(parity));
+    if (r.t) a.push('<span class="' + r.cls + '">' + esc(r.t) + '</span>');
+    if (p) a.push('<span class="n-or">' + esc(p.t + ' ' + md(p.d)) + '</span>');
+    if (s.rum7 != null) { var z = rumZone(s.rum7); a.push('<span class="' + (z ? z.cls : '') + '">反芻' + n(s.rum7) + '</span>'); }
+    var g = genNow(s);
+    if (g) a.push(esc(g));
+    return a.length ? '<span class="nowl">' + a.join('<i>・</i>') + '</span>' : '';
   }
 
   function showSearch() {
@@ -473,8 +580,16 @@
     var hits = document.getElementById('hits');
     var here = cows.filter(function (c) { return c.status === '在籍'; }).length;
     document.getElementById('cnt').textContent = '台帳 ' + cows.length + ' 頭（在籍 ' + here + ' 頭）。4桁の一部でも、レリーの名前（a077 など）でも出ます。';
-    // 候補の欄だけを差し替える。画面ぜんぶを描き直すと入力欄が外れて続けて打てない
-    q.oninput = function () { hits.innerHTML = find(q.value).map(hitRow).join(''); };
+    // 候補の欄だけを差し替える。画面ぜんぶを描き直すと入力欄が外れて続けて打てない。
+    // 何も打っていないときは、最近開いた牛（2026-12-08）
+    q.oninput = function () {
+      var v = q.value.trim();
+      if (v) { hits.innerHTML = find(v).map(hitRow).join(''); return; }
+      var rc = recent().map(function (id) { return byId[id]; }).filter(Boolean);
+      hits.innerHTML = rc.length ? '<li class="hitcap small muted">最近開いた牛</li>' + rc.map(hitRow).join('') : '';
+    };
+    // 「いま」は後から読む。読めたら候補を描き直す（打っている途中でも入力欄はそのまま）
+    loadNow().then(function () { if (document.getElementById('q') === q) q.oninput(); });
     q.onkeydown = function (e) {
       if (e.key === 'Enter') {
         var h = find(q.value);
@@ -491,6 +606,7 @@
   function showCow(id) {
     var c = byId[id];
     if (!c) { app.innerHTML = '<a class="back" href="#/cows">← さがす</a>' + none('この牛は台帳にありません。'); return; }
+    recent(id);
     // 前に開いた牛なら、控えをすぐ出す（上に「〇時〇分の控え・新しくしています」）。読めたら差し替える
     var m = memo('cow.' + id);
     var shown = false;
@@ -526,6 +642,11 @@
       (bad.length ? '<p class="msg err">一部が読めませんでした（' + esc(bad.join('・')) + '）。開き直してください。</p>' : '') +
       card(c, d);
     if (window.Lifetime) window.Lifetime.bind(c, d);
+    // いまの要点：「いま」がまだ読めていなければ、読めてから差し込む
+    if (c.status === '在籍' && !NOW) loadNow().then(function () {
+      var el = document.getElementById('nowcard');
+      if (el && location.hash === '#/cow/' + c.cow_id) el.outerHTML = nowCard(c, d);
+    });
   }
 
   // 箱に karte 関数が無い（箱の表.sql を流し直す前）ときの読み方。表ごとに16回
@@ -593,6 +714,7 @@
 
     // 搾ったことのない牛（未経産）に、空のロボットと乳検の欄は出さない
     var heifer = parity != null && parity !== '' && +parity === 0 && !robot.length && !rows(d.milk).length && !failed(d.robot) && !failed(d.milk);
+    if (here) out += NOW ? nowCard(c, d) : '<div id="nowcard"></div>';
     out += '<h2>' + (here ? 'いま' : '最終記録と履歴') + '</h2>';
     if (!heifer) out += robotBox(robot, d.robot);
     out += reproBox(c, ro, rows(d.repro), rows(d.calv), heifer);
@@ -609,6 +731,39 @@
     out += genomeBox(rows(d.genome), rows(d.ginfo)[0]);
     out += saleBox(d.sale);
     return out;
+  }
+
+  // いまの要点（2026-12-08 本人「①と②から」）。現場がよく見るもの（繁殖のいま・授精歴・予定・ロボット・ゲノム）を
+  // カルテのいちばん上に1つにまとめる。くわしい中身は下のそれぞれの欄にある
+  function nowCard(c, d) {
+    var s = (NOW && NOW[c.cow_id]) || {}, r = reproNow(s), p = planNow(s), ros = s.ros || {};
+    var robot = rows(d.robot), rl = s.rob || null;
+    var kv = '';
+    kv += '<dt>繁殖</dt><dd>' + (r.t ? '<b class="' + r.cls + '">' + esc(r.t) + '</b>' : '<span class="muted">記録なし</span>') + '</dd>';
+    if (p) kv += '<dt>予定</dt><dd><b class="n-or">' + s.plan.map(function (x) { return esc(x.t + ' ' + md(x.d)); }).join('・') + '</b></dd>';
+    if (r.ais.length) {
+      kv += '<dt>今の産次の授精</dt><dd><ul class="nowai">' + r.ais.slice(0, 5).map(function (x, i) {
+        return '<li><span class="d">' + md(x[0]) + '</span> ' + esc(x[1]) + ' ' + (r.ais.length - i) + '回目 ' + esc(x[2] || '') +
+          (x[3] === 'M' ? ' <span class="small muted">TimeTree</span>' : '') + '</li>';
+      }).join('') + (r.ais.length > 5 ? '<li class="small muted">ほか ' + (r.ais.length - 5) + ' 回（下の「繁殖」）</li>' : '') + '</ul></dd>';
+    }
+    if (ros.dry_due) kv += '<dt>乾乳予定</dt><dd>' + day(ros.dry_due) + '</dd>';
+    if (rl) {
+      var z = rumZone(s.rum7);
+      kv += '<dt>ロボット</dt><dd>' + esc((c.lely_name || rl.lely_name || '') + '・ロボット' + (rl.robot || '—') + '・群' + (rl.group_no || '—')) +
+        '<br>' + esc(md(rl.date) + ' 日乳量 ' + n(rl.milk_kg, 1) + 'kg・反芻 ' + n(rl.rumination_min) + '分') +
+        (z ? '<br><span class="' + z.cls + '">反芻 7記録の平均 ' + n(s.rum7) + '分・' + esc(z.t) + '</span>' : '') + '</dd>';
+    } else if (robot.length) {
+      kv += '<dt>ロボット</dt><dd class="muted">' + esc(md(robot[robot.length - 1].date)) + ' から記録なし（乾乳など）</dd>';
+    }
+    var g = s.gen;
+    if (g && g.TPI != null && g.TPI !== '') {
+      kv += '<dt>ゲノム</dt><dd>' + esc('TPI ' + n(g.TPI) + (g['NM$'] != null ? '・NM$ ' + n(g['NM$']) : '') + (g['乳量'] != null ? '・乳量 ' + g['乳量'] : '')) +
+        (s.rank ? '<br><span class="small muted">' + esc('TPI は在籍 ' + s.rankN + ' 頭の中で ' + s.rank + ' 番目') + '</span>' : '') + '</dd>';
+    }
+    return box('いまの要点', '<dl class="kv nowkv">' + kv + '</dl>' +
+      src('繁殖: TAF の繁殖・在籍牛一覧' + (ros.snap_date ? '（' + md(ros.snap_date) + '）' : '') + '・TimeTree の授精メモ・先生の妊鑑。予定: TimeTree。ロボット: レリー。ゲノム: ゲノム表。' +
+        'TAF への授精の報告は遅れるので、最近の授精は TimeTree のメモで補っています'));
   }
 
   // 反芻の目安（2026-12-07 本人「500は最低値。540くらいまでの数値がほしい。490切るとまずい」）
@@ -853,7 +1008,7 @@
   // PC の farm_summary.py が毎朝計算して箱の farm_summary 表に置く（ロボットの群の平均・授精率・妊娠率・受胎率）
   function showTop() {
     // ゲノムの行（約270KB）・飼料分析の行（約30KB）・反芻の箱ひげ（約30KB）・牧場の歩み（約800行）はそれぞれのページだけで読む
-    loadPage('top', 'top', 'farm_summary?select=section,key,date,value,n,note&section=not.in.(' + encodeURIComponent('ゲノム') + ',' + encodeURIComponent('飼料') + ',' + encodeURIComponent('反芻') + ',' + encodeURIComponent('反芻週') + ',' + encodeURIComponent('授精履歴') + ',' + encodeURIComponent('繁殖') + ',' + encodeURIComponent('牧場の歩み') + ')' +
+    loadPage('top', 'top', 'farm_summary?select=section,key,date,value,n,note&section=not.in.(' + encodeURIComponent('ゲノム') + ',' + encodeURIComponent('飼料') + ',' + encodeURIComponent('反芻') + ',' + encodeURIComponent('反芻週') + ',' + encodeURIComponent('授精履歴') + ',' + encodeURIComponent('繁殖') + ',' + encodeURIComponent('牧場の歩み') + ',' + encodeURIComponent('予定') + ')' +
       '&order=date.asc', drawTop, true);
   }
 

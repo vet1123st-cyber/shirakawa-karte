@@ -614,3 +614,18 @@ html.jpwrap input, html.jpwrap textarea, html.jpwrap select, html.jpwrap .steph 
 .stat.zr-bad .val, .stat.zr-bad b { color: var(--red); }
 .stat.zr-low .val, .stat.zr-low b { color: var(--orange); }
 .stat.zr-ok b { color: var(--accent); }
+
+/* 検索の候補の「いま」と、カルテの「いまの要点」（2026-12-08） */
+.hits .nowl { display: block; font-size: 12px; line-height: 1.5; margin-top: 2px; color: var(--ink); }
+.hits .nowl i { font-style: normal; color: var(--muted); }
+.hits .hitcap { padding: 6px 2px 2px; list-style: none; }
+.n-ok { color: var(--accent); }
+.n-hi { color: var(--red); }
+.n-or { color: var(--orange); }
+.nowl .zr-bad, .nowkv .zr-bad { color: var(--red); }
+.nowl .zr-low, .nowkv .zr-low { color: var(--orange); }
+.nowl .zr-ok, .nowkv .zr-ok { color: var(--accent); }
+.nowkv dd { line-height: 1.5; }
+.nowai { list-style: none; margin: 0; padding: 0; }
+.nowai li { padding: 1px 0; }
+.nowai .d { display: inline-block; min-width: 3.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
